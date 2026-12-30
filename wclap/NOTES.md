@@ -1,5 +1,10 @@
 # Subhoofer
 
+**This port isn't released.** At the default settings, input above about -5 dBFS comes out far above full scale: music with peaks at -1 dBFS reaches +105 to
++122 dBFS (four excerpts, measured with the original 2.2.3). This follows from the original's formula, which the port keeps: the default algorithm, "A Bass 3", raises
+the input to high powers, up to about the 30th, with large factors. Changing that would change the sound, and that is the author's decision. A limiter alone would
+turn the jump into hard clipping.
+
 A WCLAP port of [Subhoofer](https://github.com/ardura/Subhoofer) 2.2.3 by Ardura (GPL-3.0-or-later). It is not an official build.
 
 Build: `scripts/build-port.sh ../subhoofer` in `circuit-forge`. The versions of the crates are those of the original's `Cargo.lock`.
@@ -31,8 +36,9 @@ NIH-plug, egui-baseview and baseview are patched by the kit when it builds, not 
 
 ## As in the original
 
-- **Loud input suddenly becomes extremely loud.** With the default settings a sine of -6 dBFS comes out with -3 dBFS, one of -3 dBFS with 40 dBFS, where this port
-  limits it. The original goes even further. Keep peaks below -6 dBFS or turn "Input Gain" down.
+- **Loud input suddenly becomes extremely loud**, see the top. With the default settings and at 48 kHz, a sine of 110 Hz at -6 dBFS comes out with -2.7 dBFS, one at -5 dBFS with
+  +17 dBFS, one at -3 dBFS with +69 dBFS. This port limits the output to 40 dBFS, which is still much too loud. From 132.3 kHz on it starts at far lower levels: at
+  192 kHz a sine at -18 dBFS already comes out with +1 dBFS. So there is no input level that is safe at every sample rate.
 - "A Bass 2" makes both channels from the left one.
 - Dry/Wet jumps to a new value instead of moving there.
 - A click on the text beside a slider opens a field with the old text. Delete it before typing: only a number, or one with the same unit, is taken.
