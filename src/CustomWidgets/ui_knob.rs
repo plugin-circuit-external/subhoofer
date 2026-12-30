@@ -1,17 +1,13 @@
 // Ardura 2024 update - ui_knob.rs - egui + nih-plug parameter widget with customization
-//  this ui_knob.rs is built off a2aaron's knob base as part of nyasynth and Robbert's ParamSlider code
-// https://github.com/a2aaron/nyasynth/blob/canon/src/ui_knob.rs
+//  The mouse handling and the arcs are new in this fork, see wclap/NOTES.md
 
-use std::{
-    f32::consts::TAU,
-    ops::{Add, Mul, Sub}, sync::LazyLock,
-};
+use std::f32::consts::TAU;
 
 use nih_plug::prelude::{Param, ParamSetter};
 use nih_plug_egui::egui::{
     self,
     epaint::{CircleShape, PathShape, PathStroke},
-    pos2, Align2, Color32, FontId, Pos2, Rect, Response, Rgba, CornerRadius, Sense, Shape, Stroke, Ui,
+    pos2, Align2, Color32, FontId, Pos2, Rect, Response, CornerRadius, Sense, Shape, Stroke, Ui,
     Vec2, Widget,
 };
 
@@ -21,166 +17,67 @@ const GRANULAR_DRAG_MULTIPLIER: f32 = 0.00001;
 const SEMI_GRANULAR_DRAG_MULTIPLIER: f32 = 0.0001;
 const NORMAL_DRAG_MULTIPLIER: f32 = 0.005;
 
-static DRAG_NORMALIZED_START_VALUE_MEMORY_ID: LazyLock<egui::Id> = LazyLock::new(|| egui::Id::new((file!(), 0)));
-static DRAG_AMOUNT_MEMORY_ID: LazyLock<egui::Id> = LazyLock::new(|| egui::Id::new((file!(), 1)));
-
-struct SliderRegion<'a, P: Param> {
+/// A parameter that is turned by dragging up and down. The finer steps are those of NIH-plug's ParamSlider.
+struct Turned<'a, P: Param> {
     param: &'a P,
-    param_setter: &'a ParamSetter<'a>,
+    setter: &'a ParamSetter<'a>,
 }
 
-impl<'a, P: Param> SliderRegion<'a, P> {
-    fn new(param: &'a P, param_setter: &'a ParamSetter) -> Self {
-        SliderRegion {
-            param,
-            param_setter,
+impl<P: Param> Turned<'_, P> {
+    /// Where the current drag began, as a normalized value, and how many points it went up since
+    fn drag_id() -> egui::Id {
+        egui::Id::new("subhoofer knob drag")
+    }
+
+    fn set(&self, value: P::Plain) {
+        if value != self.param.modulated_plain_value() {
+            self.setter.set_parameter(self.param, value);
         }
     }
 
-    fn set_normalized_value(&self, normalized: f32) {
-        // This snaps to the nearest plain value if the parameter is stepped in some way.
-        // TODO: As an optimization, we could add a `const CONTINUOUS: bool` to the parameter to
-        //       avoid this normalized->plain->normalized conversion for parameters that don't need
-        //       it
-        let value = self.param.preview_plain(normalized);
-        if value != self.plain_value() {
-            self.param_setter.set_parameter(self.param, value);
-        }
-    }
-
-    fn plain_value(&self) -> P::Plain {
-        self.param.modulated_plain_value()
-    }
-
-    fn normalized_value(&self) -> f32 {
-        self.param.modulated_normalized_value()
-    }
-
-    fn get_drag_normalized_start_value_memory(ui: &Ui) -> f32 {
-        ui.memory(|mem| mem.data.get_temp(*DRAG_NORMALIZED_START_VALUE_MEMORY_ID))
-            .unwrap_or(0.5)
-    }
-
-    fn set_drag_normalized_start_value_memory(ui: &Ui, amount: f32) {
-        ui.memory_mut(|mem| {
-            mem.data
-                .insert_temp(*DRAG_NORMALIZED_START_VALUE_MEMORY_ID, amount)
-        });
-    }
-
-    fn get_drag_amount_memory(ui: &Ui) -> f32 {
-        ui.memory(|mem| mem.data.get_temp(*DRAG_AMOUNT_MEMORY_ID))
-            .unwrap_or(0.0)
-    }
-
-    fn set_drag_amount_memory(ui: &Ui, amount: f32) {
-        ui.memory_mut(|mem| mem.data.insert_temp(*DRAG_AMOUNT_MEMORY_ID, amount));
-    }
-
-    /// Begin and end drag still need to be called when using this..
-    fn reset_param(&self) {
-        self.param_setter
-            .set_parameter(self.param, self.param.default_plain_value());
-    }
-
-    fn granular_drag(&self, ui: &Ui, drag_delta: Vec2) {
-        // Remember the intial position when we started with the granular drag. This value gets
-        // reset whenever we have a normal itneraction with the slider.
-        let start_value = if Self::get_drag_amount_memory(ui) == 0.0 {
-            Self::set_drag_normalized_start_value_memory(ui, self.normalized_value());
-            self.normalized_value()
-        } else {
-            Self::get_drag_normalized_start_value_memory(ui)
-        };
-
-        let total_drag_distance = -drag_delta.y + Self::get_drag_amount_memory(ui);
-        Self::set_drag_amount_memory(ui, total_drag_distance);
-
-        self.set_normalized_value(
-            (start_value + (total_drag_distance * GRANULAR_DRAG_MULTIPLIER)).clamp(0.0, 1.0),
-        );
-    }
-
-    fn semi_granular_drag(&self, ui: &Ui, drag_delta: Vec2) {
-        // Remember the intial position when we started with the granular drag. This value gets
-        // reset whenever we have a normal itneraction with the slider.
-        let start_value = if Self::get_drag_amount_memory(ui) == 0.0 {
-            Self::set_drag_normalized_start_value_memory(ui, self.normalized_value());
-            self.normalized_value()
-        } else {
-            Self::get_drag_normalized_start_value_memory(ui)
-        };
-
-        let total_drag_distance = -drag_delta.y + Self::get_drag_amount_memory(ui);
-        Self::set_drag_amount_memory(ui, total_drag_distance);
-
-        self.set_normalized_value(
-            (start_value + (total_drag_distance * SEMI_GRANULAR_DRAG_MULTIPLIER)).clamp(0.0, 1.0),
-        );
-    }
-
-    // Copied this to modify the normal drag behavior to not match a slider
-    fn normal_drag(&self, ui: &Ui, drag_delta: Vec2) {
-        let start_value = if Self::get_drag_amount_memory(ui) == 0.0 {
-            Self::set_drag_normalized_start_value_memory(ui, self.normalized_value());
-            self.normalized_value()
-        } else {
-            Self::get_drag_normalized_start_value_memory(ui)
-        };
-
-        let total_drag_distance = -drag_delta.y + Self::get_drag_amount_memory(ui);
-        Self::set_drag_amount_memory(ui, total_drag_distance);
-
-        self.set_normalized_value(
-            (start_value + (total_drag_distance * NORMAL_DRAG_MULTIPLIER)).clamp(0.0, 1.0),
-        );
-    }
-
-    // Handle the input for a given response. Returns an f32 containing the normalized value of
-    // the parameter.
-    fn handle_response(&self, ui: &Ui, response: &mut Response) -> f32 {
-        // This has been replaced with the ParamSlider/CustomParamSlider structure and supporting
-        // functions (above) since that was still working in egui 0.22
-
+    /// Follows the mouse and returns the normalized value to draw
+    fn interact(&self, ui: &Ui, response: &mut Response) -> f32 {
+        let id = Self::drag_id();
         if response.drag_started() {
-            // When beginning a drag or dragging normally, reset the memory used to keep track of
-            // our granular drag
-            self.param_setter.begin_set_parameter(self.param);
-            Self::set_drag_amount_memory(ui, 0.0);
+            self.setter.begin_set_parameter(self.param);
+            ui.data_mut(|data| data.remove::<(f32, f32)>(id));
         }
-        if let Some(_clicked_pos) = response.interact_pointer_pos() {
-            if ui.input(|mem| mem.modifiers.command) {
-                // And ctrl dragging should switch to a more granular input method
-                self.semi_granular_drag(ui, response.drag_delta());
-                response.mark_changed();
-            } else if ui.input(|mem| mem.modifiers.shift) {
-                // And shift dragging should switch to a VERY granular input method
-                self.granular_drag(ui, response.drag_delta());
-                response.mark_changed();
-            } else {
-                self.normal_drag(ui, response.drag_delta());
-                response.mark_changed();
-                //Self::set_drag_amount_memory(ui, 0.0);
-            }
-        }
-        if response.double_clicked() {
-            self.reset_param();
+
+        if response.interact_pointer_pos().is_some() {
+            let modifiers = ui.input(|input| input.modifiers);
+            let per_point = match (modifiers.command, modifiers.shift) {
+                (true, _) => SEMI_GRANULAR_DRAG_MULTIPLIER,
+                (false, true) => GRANULAR_DRAG_MULTIPLIER,
+                (false, false) => NORMAL_DRAG_MULTIPLIER,
+            };
+            let (from, up) = ui
+                .data(|data| data.get_temp::<(f32, f32)>(id))
+                .filter(|(_, up)| *up != 0.0)
+                .unwrap_or((self.param.modulated_normalized_value(), 0.0));
+            let up = up - response.drag_delta().y;
+            ui.data_mut(|data| data.insert_temp(id, (from, up)));
+            // Stepped parameters snap to the nearest value
+            self.set(self.param.preview_plain((from + up * per_point).clamp(0.0, 1.0)));
             response.mark_changed();
         }
-        if response.drag_stopped() {
-            self.param_setter.end_set_parameter(self.param);
-            Self::set_drag_amount_memory(ui, 0.0);
-        }
-        self.normalized_value()
-    }
 
-    fn get_string(&self) -> String {
-        self.param.to_string()
+        if response.double_clicked() {
+            self.setter.begin_set_parameter(self.param);
+            self.setter.set_parameter(self.param, self.param.default_plain_value());
+            self.setter.end_set_parameter(self.param);
+            response.mark_changed();
+        }
+
+        if response.drag_stopped() {
+            self.setter.end_set_parameter(self.param);
+            ui.data_mut(|data| data.remove::<(f32, f32)>(id));
+        }
+        self.param.modulated_normalized_value()
     }
 }
 
 pub struct ArcKnob<'a, P: Param> {
-    slider_region: SliderRegion<'a, P>,
+    turned: Turned<'a, P>,
     radius: f32,
     line_color: Color32,
     fill_color: Color32,
@@ -237,12 +134,12 @@ pub enum KnobLayout {
 impl<'a, P: Param> ArcKnob<'a, P> {
     pub fn for_param(
         param: &'a P,
-        param_setter: &'a ParamSetter,
+        setter: &'a ParamSetter,
         radius: f32,
         layout: KnobLayout,
     ) -> Self {
         ArcKnob {
-            slider_region: SliderRegion::new(param, param_setter),
+            turned: Turned { param, setter },
             radius: radius,
             line_color: Color32::BLACK,
             fill_color: Color32::BLACK,
@@ -445,7 +342,7 @@ impl<'a, P: Param> Widget for ArcKnob<'a, P> {
         };
 
         let mut response = ui.allocate_response(desired_size, Sense::click_and_drag());
-        let value = self.slider_region.handle_response(&ui, &mut response);
+        let value = self.turned.interact(ui, &mut response);
 
         ui.vertical(|ui| {
             let painter = ui.painter_at(response.rect);
@@ -703,7 +600,7 @@ impl<'a, P: Param> Widget for ArcKnob<'a, P> {
             // Hover text of value
             if self.hover_text {
                 if self.hover_text_content.is_empty() {
-                    self.hover_text_content = self.slider_region.get_string();
+                    self.hover_text_content = self.turned.param.to_string();
                 }
                 ui.allocate_rect(
                     Rect::from_center_size(center, Vec2::new(self.radius * 2.0, self.radius * 2.0)),
@@ -808,18 +705,18 @@ impl<'a, P: Param> Widget for ArcKnob<'a, P> {
                         painter.text(
                             label_pos,
                             Align2::CENTER_CENTER,
-                            self.slider_region.param.name().to_owned()
+                            self.turned.param.name().to_owned()
                                 + ": "
-                                + &self.slider_region.get_string(),
+                                + &self.turned.param.to_string(),
                             FontId::proportional(self.text_size),
                             self.black02,
                         );
                         painter.text(
                             label_pos,
                             Align2::CENTER_CENTER,
-                            self.slider_region.param.name().to_owned()
+                            self.turned.param.name().to_owned()
                                 + ": "
-                                + &self.slider_region.get_string(),
+                                + &self.turned.param.to_string(),
                             FontId::proportional(self.text_size),
                             self.text04,
                         );
@@ -827,28 +724,28 @@ impl<'a, P: Param> Widget for ArcKnob<'a, P> {
                         painter.text(
                             value_pos,
                             Align2::CENTER_CENTER,
-                            self.slider_region.get_string(),
+                            self.turned.param.to_string(),
                             FontId::proportional(self.text_size),
                             self.white01,
                         );
                         painter.text(
                             value_pos,
                             Align2::CENTER_CENTER,
-                            self.slider_region.get_string(),
+                            self.turned.param.to_string(),
                             FontId::proportional(self.text_size),
                             text_color,
                         );
                         painter.text(
                             label_pos,
                             Align2::CENTER_CENTER,
-                            self.slider_region.param.name(),
+                            self.turned.param.name(),
                             FontId::proportional(self.text_size),
                             self.black02,
                         );
                         painter.text(
                             label_pos,
                             Align2::CENTER_CENTER,
-                            self.slider_region.param.name(),
+                            self.turned.param.name(),
                             FontId::proportional(self.text_size),
                             self.text04,
                         );
@@ -858,14 +755,14 @@ impl<'a, P: Param> Widget for ArcKnob<'a, P> {
                         painter.text(
                             label_pos,
                             Align2::CENTER_CENTER,
-                            self.label_text.to_string() + ": " + &self.slider_region.param.name(),
+                            self.label_text.to_string() + ": " + &self.turned.param.name(),
                             FontId::proportional(self.text_size),
                             self.black02,
                         );
                         painter.text(
                             label_pos,
                             Align2::CENTER_CENTER,
-                            self.label_text.to_string() + ": " + &self.slider_region.param.name(),
+                            self.label_text.to_string() + ": " + &self.turned.param.name(),
                             FontId::proportional(self.text_size),
                             self.text04,
                         );
@@ -887,14 +784,14 @@ impl<'a, P: Param> Widget for ArcKnob<'a, P> {
                         painter.text(
                             label_pos,
                             Align2::CENTER_CENTER,
-                            self.slider_region.param.name(),
+                            self.turned.param.name(),
                             FontId::proportional(self.text_size),
                             self.black02,
                         );
                         painter.text(
                             label_pos,
                             Align2::CENTER_CENTER,
-                            self.slider_region.param.name(),
+                            self.turned.param.name(),
                             FontId::proportional(self.text_size),
                             self.text04,
                         );
@@ -915,7 +812,7 @@ fn get_start_point(start: f32, center: Pos2, radius: f32) -> Pos2 {
 }
 
 fn get_end_point(start: f32, end: f32, center: Pos2, radius: f32, value: f32) -> Pos2 {
-    let end_turns = start + lerp(0.0, end, value);
+    let end_turns = start + end * value.clamp(0.0, 1.0);
     let angle = end_turns * TAU;
     let (sin, cos) = angle.sin_cos();
     let x = center.x + radius * cos;
@@ -924,7 +821,7 @@ fn get_end_point(start: f32, end: f32, center: Pos2, radius: f32, value: f32) ->
 }
 
 fn get_pointer_points(start: f32, end: f32, center: Pos2, radius: f32, value: f32) -> Vec<Pos2> {
-    let end_turns = start + lerp(0.0, end, value);
+    let end_turns = start + end * value.clamp(0.0, 1.0);
     let angle = end_turns * TAU;
     let (sin, cos) = angle.sin_cos();
 
@@ -936,85 +833,11 @@ fn get_pointer_points(start: f32, end: f32, center: Pos2, radius: f32, value: f3
     vec![pos2(short_x, short_y), pos2(x, y)]
 }
 
-fn get_arc_points(
-    start: f32,
-    end: f32,
-    center: Pos2,
-    radius: f32,
-    value: f32,
-    max_arc_distance: f32,
-) -> Vec<Pos2> {
-    let start_turns = start;
-    let arc_length = lerp(0.0, end, value);
-    let end_turns = start_turns + arc_length;
-
-    // Calculate the number of points.  Avoid division by zero.
-    let points = (if arc_length.abs() > 0.0 {
-        (arc_length.abs() / max_arc_distance).ceil() as usize
-    } else {
-        1 // Ensure at least one point even for zero-length arcs.
-    }).max(1);
-
-
-    // Pre-calculate TAU multipliers and center offset
-    let start_angle = start_turns * TAU;
-    let end_angle = end_turns * TAU;
-    let center_vec = center.to_vec2();
-
-    // Use a pre-allocated vector for better performance
-    let mut points_vec = Vec::with_capacity(points + 1);  // +1 because of the <= in the original range
-    
-    // Iterate and calculate points
-    for i in 0..=points {
-        let t = i as f32 / points as f32; // Simplified division, no need for points - 1
-        let angle = lerp(start_angle, end_angle, t);
-
-        // Use direct calculation rather than calling cos/sin separately.
-        let (y, x) = angle.sin_cos(); // More efficient
-
-        points_vec.push(pos2(radius * x, -radius * y) + center_vec);
-    }
-
-    points_vec
-}
-
-// Moved lerp to this file to reduce dependencies - Ardura
-pub fn lerp<T>(start: T, end: T, t: f32) -> T
-where
-    T: Add<T, Output = T> + Sub<T, Output = T> + Mul<f32, Output = T> + Copy,
-{
-    (end - start) * t.clamp(0.0, 1.0) + start
-}
-
-pub struct TextSlider<'a, P: Param> {
-    slider_region: SliderRegion<'a, P>,
-    location: Rect,
-}
-
-#[allow(dead_code)]
-impl<'a, P: Param> TextSlider<'a, P> {
-    pub fn for_param(param: &'a P, param_setter: &'a ParamSetter, location: Rect) -> Self {
-        TextSlider {
-            slider_region: SliderRegion::new(param, param_setter),
-            location,
-        }
-    }
-}
-
-impl<'a, P: Param> Widget for TextSlider<'a, P> {
-    fn ui(self, ui: &mut Ui) -> Response {
-        let mut response = ui.allocate_rect(self.location, Sense::click_and_drag());
-        self.slider_region.handle_response(&ui, &mut response);
-
-        let painter = ui.painter_at(self.location);
-        let center = self.location.center();
-
-        // Draw the text
-        let text = self.slider_region.get_string();
-        let anchor = Align2::CENTER_CENTER;
-        let color = Color32::from(Rgba::WHITE);
-        let font = FontId::monospace(16.0);
-        painter.text(center, anchor, text, font, color);
-        response
-    }
+/// Points on a circle from `start` over `value` of `sweep`, in turns counterclockwise from the right, at most `max_step` turns apart
+fn get_arc_points(start: f32, sweep: f32, center: Pos2, radius: f32, value: f32, max_step: f32) -> Vec<Pos2> {
+    let sweep = sweep * value.clamp(0.0, 1.0);
+    let steps = (sweep.abs() / max_step).ceil().max(1.0) as usize;
+    (0..=steps)
+        .map(|step| get_start_point(start + sweep * step as f32 / steps as f32, center, radius))
+        .collect()
 }

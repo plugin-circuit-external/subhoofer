@@ -1,4 +1,7 @@
 # Subhoofer by Ardura
+
+This fork is a modified version: it adds a WebAssembly build ([WebCLAP](https://github.com/WebCLAP)) of [Subhoofer](https://github.com/ardura/Subhoofer), see [wclap/NOTES.md](wclap/NOTES.md). It is not an official build. The licence is the original's, GPL-3.0-or-later.
+
 Subhoofer is a sub and bass enhancement plugin aimed at being a lightweight replacement for other subharmonic generation plugins. Use it to make your bass audible on small speakers or extend the sub range in bass signals! You can also beef up guitars, add bass to other instruments, presence to vocals etc. Experiment!
 
 Join the discord! https://discord.com/invite/hscQXkTdfz

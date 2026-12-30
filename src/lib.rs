@@ -1,11 +1,25 @@
 #![allow(non_snake_case)]
+#[cfg(not(target_os = "wasi"))]
 mod CustomWidgets;
 use atomic_float::AtomicF32;
 use nih_plug::{prelude::*};
-use nih_plug_egui::{EguiState, create_egui_editor, egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText}, widgets};
+use nih_plug_egui::EguiState;
+#[cfg(not(target_os = "wasi"))]
+use nih_plug_egui::{create_egui_editor, egui::{self, Color32, CornerRadius, FontId, Pos2, Rect, RichText}, widgets};
+#[cfg(not(target_os = "wasi"))]
 use CustomWidgets::{db_meter, ui_knob};
-use std::{f32::consts::PI, ops::RangeInclusive, sync::Arc};
+#[cfg(not(target_os = "wasi"))]
+use std::ops::RangeInclusive;
+use std::{f32::consts::PI, sync::Arc};
 mod SweetenX;
+
+// WebCLAP, see wclap/NOTES.md
+#[cfg(target_os = "wasi")]
+#[path = "../wclap/src/module.rs"]
+mod module;
+#[cfg(target_os = "emscripten")]
+#[path = "../wclap/src/page.rs"]
+mod page;
 
 /***************************************************************************
  * Subhoofer v2.2.3 by Ardura
@@ -30,9 +44,13 @@ mod SweetenX;
  }
 
  // GUI Colors
+#[cfg(not(target_os = "wasi"))]
 const TEAL: Color32 = Color32::from_rgb(13,62,102);
+#[cfg(not(target_os = "wasi"))]
 const NAVY_BLUE: Color32 = Color32::from_rgb(55,50,48);
+#[cfg(not(target_os = "wasi"))]
 const BEIGE: Color32 = Color32::from_rgb(239,141,11);
+#[cfg(not(target_os = "wasi"))]
 const LIGHT_GREY: Color32 = Color32::from_rgb(204,205,196);
 
 // Plugin sizing
@@ -103,6 +121,12 @@ pub struct Subhoofer {
 
     // Buffer for SweetenX
     buffer: [f32; 16],
+}
+
+/// Below 40 dBFS, and 0 for what is no number
+fn limited(sample: f32) -> f32 {
+    const MOST: f32 = 100.0f32.next_down();
+    if sample.is_finite() { sample.clamp(-MOST, MOST) } else { 0.0 }
 }
 
 // Modified function from Duro Console for different behavior - hoof hardness
@@ -242,11 +266,22 @@ struct SubhooferParams {
 
 impl Default for Subhoofer {
     fn default() -> Self {
+        Self::silent(
+            Arc::new(SubhooferParams::default()),
+            Arc::new(AtomicF32::new(util::MINUS_INFINITY_DB)),
+            Arc::new(AtomicF32::new(util::MINUS_INFINITY_DB)),
+        )
+    }
+}
+
+impl Subhoofer {
+    /// Without any sound in the filters
+    fn silent(params: Arc<SubhooferParams>, in_meter: Arc<AtomicF32>, out_meter: Arc<AtomicF32>) -> Self {
         Self {
-            params: Arc::new(SubhooferParams::default()),
+            params,
             out_meter_decay_weight: 1.0,
-            out_meter: Arc::new(AtomicF32::new(util::MINUS_INFINITY_DB)),
-            in_meter: Arc::new(AtomicF32::new(util::MINUS_INFINITY_DB)),
+            out_meter,
+            in_meter,
             osc_gate: 0.0,
             lp: 0.0,
             iir_sub_bump_a: 0.0,
@@ -448,6 +483,8 @@ impl Plugin for Subhoofer {
     // This looks like it's flexible for running the plugin in mono or stereo
     const AUDIO_IO_LAYOUTS: &'static [AudioIOLayout] = &[
         AudioIOLayout {main_input_channels: NonZeroU32::new(2), main_output_channels: NonZeroU32::new(2), ..AudioIOLayout::const_default()},
+        // process() needs two channels and panics with one
+        #[cfg(not(target_family = "wasm"))]
         AudioIOLayout {main_input_channels: NonZeroU32::new(1), main_output_channels: NonZeroU32::new(1), ..AudioIOLayout::const_default()},
     ];
 
@@ -460,7 +497,15 @@ impl Plugin for Subhoofer {
         self.params.clone()
     }
 
+    #[cfg(target_os = "wasi")]
     fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
+        module::create(self.params.clone(), self.in_meter.clone(), self.out_meter.clone())
+    }
+
+    #[cfg(not(target_os = "wasi"))]
+    fn editor(&mut self, _async_executor: AsyncExecutor<Self>) -> Option<Box<dyn Editor>> {
+        #[cfg(target_os = "emscripten")]
+        page::connect(self.in_meter.clone(), self.out_meter.clone());
         let params = self.params.clone();
         let in_meter = self.in_meter.clone();
         let out_meter = self.out_meter.clone();
@@ -703,8 +748,8 @@ Double-click to reset");
             overall_scale *= sample_rate;
 
             // Split left and right same way original subhoofer did
-            let mut in_l = *channel_samples.get_mut(0).unwrap();
-            let mut in_r = *channel_samples.get_mut(1).unwrap();
+            let mut in_l = limited(*channel_samples.get_mut(0).unwrap());
+            let mut in_r = limited(*channel_samples.get_mut(1).unwrap());
 
             num_gain = gain;
             in_l *= util::db_to_gain(num_gain);
@@ -1020,6 +1065,13 @@ Double-click to reset");
             // get the output amplitude here
             processed_sample_l = processed_sample_l*output_gain;
             processed_sample_r = processed_sample_r*output_gain;
+            // Very loud input ends in infinity, and that would stay in the filters for good
+            if !processed_sample_l.is_finite() || !processed_sample_r.is_finite() {
+                self.reset();
+                (processed_sample_l, processed_sample_r) = (0.0, 0.0);
+            }
+            processed_sample_l = limited(processed_sample_l);
+            processed_sample_r = limited(processed_sample_r);
             out_amplitude += processed_sample_l + processed_sample_r;
 
             // Assign back so we can output our processed sounds
@@ -1058,7 +1110,13 @@ Double-click to reset");
 
     fn filter_state(_state: &mut PluginState) {}
 
-    fn reset(&mut self) {}
+    fn reset(&mut self) {
+        let out_meter_decay_weight = self.out_meter_decay_weight;
+        *self = Self {
+            out_meter_decay_weight,
+            ..Self::silent(self.params.clone(), self.in_meter.clone(), self.out_meter.clone())
+        };
+    }
 
     fn deactivate(&mut self) {}
 }
@@ -1074,6 +1132,7 @@ impl ClapPlugin for Subhoofer {
     ];
 }
 
+#[cfg(not(target_family = "wasm"))]
 impl Vst3Plugin for Subhoofer {
     const VST3_CLASS_ID: [u8; 16] = *b"SubhooferArduraA";
     const VST3_SUBCATEGORIES: &'static [Vst3SubCategory] =
@@ -1081,6 +1140,7 @@ impl Vst3Plugin for Subhoofer {
 }
 
 nih_export_clap!(Subhoofer);
+#[cfg(not(target_family = "wasm"))]
 nih_export_vst3!(Subhoofer);
 
 // "Leaf" Saturation designed by Ardura

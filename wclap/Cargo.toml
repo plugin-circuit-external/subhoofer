@@ -1,0 +1,24 @@
+# The plugin for WebAssembly. circuit-forge puts in the folders and patches (docs/nih-plug.md there). The versions
+# are those of the original's Cargo.lock.
+[package]
+name = "Subhoofer"
+version = "2.2.3"
+edition = "2021"
+license = "GPL-3.0-or-later"
+homepage = "https://github.com/ardura"
+description = "Harmonic and Subharmonic Bass Enhancement"
+
+[lib]
+path = "@PORT@/src/lib.rs"
+crate-type = ["staticlib"]
+
+[dependencies]
+atomic_float = "0.1"
+nih_plug = { path = "@CRATES@/nih_plug", default-features = false }
+nih_plug_egui = { package = "wclap_nih_egui", path = "@CRATES@/wclap_nih_plug_egui" }
+wclap_nih = { path = "@CRATES@/wclap_nih" }
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"

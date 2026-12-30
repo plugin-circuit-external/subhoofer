@@ -1,0 +1,54 @@
+title = "Subhoofer"
+description = "Bass enhancer that adds harmonics and a note an octave lower"
+authors = ["Ardura"]
+# The original has no licence file. Cargo.toml, written by its only author, says GPL-3.0-or-later, so its text is added here
+license = "GPL-3.0-or-later"
+homepage = "https://github.com/ardura/Subhoofer"
+
+[upstream]
+repository = "https://github.com/ardura/Subhoofer"
+commit = "19ea26b500fe0f3fc0516bde02b565af80501ae6"
+changes = "Built for WebAssembly, with the editor as a separate web module. The mouse handling of the knobs is written anew. Bad input no longer silences the plugin, and a reset ends its sound."
+
+[[component]]
+name = "Airwindows"
+note = "SweetenX.rs is converted from it, and its gate is in the sub (src/lib.rs)"
+license = "MIT"
+url = "https://github.com/airwindows/airwindows"
+copyright = ["Copyright (c) 2018 Chris Johnson"]
+notice = ["wclap/licenses/airwindows-MIT.txt"]
+
+# egui's fonts, unmodified. The licences are those in its crate epaint_default_fonts
+[[component]]
+name = "Ubuntu Light"
+kind = "font"
+license = "Ubuntu-font-1.0"
+url = "https://design.ubuntu.com/font"
+copyright = ["Copyright 2011 Canonical Ltd."]
+files = ["Ubuntu-Light.ttf"]
+notice = ["wclap/licenses/UFL.txt"]
+
+[[component]]
+name = "Hack"
+kind = "font"
+license = "MIT AND Bitstream-Vera"
+url = "https://sourcefoundry.org/hack/"
+files = ["Hack-Regular.ttf"]
+notice = ["wclap/licenses/Hack-Regular.txt"]
+
+[[component]]
+name = "Noto Emoji"
+kind = "font"
+license = "OFL-1.1"
+url = "https://fonts.google.com/noto/specimen/Noto+Emoji"
+copyright = ["Copyright 2013 Google Inc. All Rights Reserved."]
+files = ["NotoEmoji-Regular.ttf"]
+notice = ["wclap/licenses/OFL.txt"]
+
+[[component]]
+name = "emoji-icon-font"
+kind = "font"
+license = "MIT"
+url = "https://github.com/jslegers/emoji-icon-font"
+files = ["emoji-icon-font.ttf"]
+notice = ["wclap/licenses/emoji-icon-font-mit-license.txt"]
